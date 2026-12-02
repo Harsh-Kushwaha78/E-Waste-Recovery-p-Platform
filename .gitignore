@@ -26,3 +26,6 @@ Thumbs.db
 # Model weights
 *.pt
 *.onnx
+.vercel
+.env.local
+.env.*.local
