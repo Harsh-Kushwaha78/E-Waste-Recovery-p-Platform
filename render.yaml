@@ -1,6 +1,12 @@
 # render.yaml — Render Blueprint for E-Waste Recovery Platform
-# Deploys the Node.js Express backend and optional Python ML price-prediction
-# service on Render's free tier.
+# Deploys the Node.js Express backend and Python ML price-prediction
+# service from branch feature/pickup-address on Render's free tier.
+#
+# Optional / post-deploy environment variables to add in Render -> ewaste-backend -> Environment:
+#   - CORS_ORIGIN: Exact deployed Vercel preview URL (added after Vercel deploy)
+#   - ML_SERVICE_URL: Live Render URL of ewaste-ml-service (e.g. https://ewaste-ml-service.onrender.com)
+#   - GENAI_API_KEY: Optional Anthropic API key for the Claude chatbot
+#   - SERVICEABLE_PINCODES: Optional comma-separated 6-digit Indian PIN codes
 #
 # Note on CV Service: cv-service uses PyTorch + Ultralytics YOLO11n (~700MB+
 # runtime RAM), which exceeds Render's 512MB free-tier limit. Leave CV_SERVICE_URL
@@ -23,18 +29,8 @@ services:
         sync: false
       - key: JWT_SECRET
         generateValue: true
-      - key: CORS_ORIGIN
-        sync: false
-      - key: ML_SERVICE_URL
-        sync: false
-      - key: CV_SERVICE_URL
-        sync: false
-      - key: GENAI_API_KEY
-        sync: false
       - key: GENAI_MODEL
         value: claude-3-5-haiku-20241022
-      - key: SERVICEABLE_PINCODES
-        sync: false
 
   - type: web
     name: ewaste-ml-service
