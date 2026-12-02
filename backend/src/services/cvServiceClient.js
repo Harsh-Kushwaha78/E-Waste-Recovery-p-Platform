@@ -1,11 +1,10 @@
 // backend/src/services/cvServiceClient.js
 //
-// Thin HTTP client to the Python cv-service, mirroring the pattern used
-// for ml-service: any unreachable-service failure is wrapped into a
-// typed error so routes can return a clean 503 instead of crashing
-// (master prompt section 41).
+// Thin HTTP client to the Python cv-service, mirroring mlServiceClient:
+// any unconfigured or unreachable-service failure is wrapped into a typed
+// error so routes return a clean 503 instead of crashing.
 
-const CV_SERVICE_URL = process.env.CV_SERVICE_URL || "http://localhost:8002";
+const { getCvServiceUrl } = require("../utils/serviceUrls");
 
 class CvServiceUnavailableError extends Error {
   constructor(message) {
@@ -15,20 +14,27 @@ class CvServiceUnavailableError extends Error {
 }
 
 async function detectComponents(imageBuffer, filename, mimetype) {
+  const cvServiceUrl = getCvServiceUrl();
+  if (!cvServiceUrl) {
+    throw new CvServiceUnavailableError(
+      "Computer vision service is not configured in this deployment (optional)."
+    );
+  }
+
   const formData = new FormData();
   const blob = new Blob([imageBuffer], { type: mimetype });
   formData.append("image", blob, filename);
 
   let response;
   try {
-    response = await fetch(`${CV_SERVICE_URL}/detect`, {
+    response = await fetch(`${cvServiceUrl}/detect`, {
       method: "POST",
       body: formData,
-      signal: AbortSignal.timeout(10000),
+      signal: AbortSignal.timeout(25000),
     });
   } catch (err) {
     throw new CvServiceUnavailableError(
-      `CV service is unreachable at ${CV_SERVICE_URL}. Is it running? (${err.message})`
+      `CV service is unreachable. (${err.message})`
     );
   }
 

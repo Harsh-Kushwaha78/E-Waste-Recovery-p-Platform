@@ -3,7 +3,8 @@
 // Tiny fetch wrapper. Keeps API_BASE_URL and error-handling logic in one
 // place so pages don't repeat it.
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || "http://localhost:5000";
+const rawBaseUrl = import.meta.env.VITE_API_BASE_URL || "http://localhost:5000";
+const API_BASE_URL = rawBaseUrl.trim().replace(/\/+$/, "");
 
 async function apiRequest(path, { method = "GET", body, token } = {}) {
   const headers = { "Content-Type": "application/json" };

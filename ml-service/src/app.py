@@ -150,7 +150,7 @@ def predict():
 
 
 if __name__ == "__main__":
-    port = int(os.environ.get("ML_SERVICE_PORT", 8001))
+    port = int(os.environ.get("PORT", os.environ.get("ML_SERVICE_PORT", 8001)))
     print(f"[ml-service] Starting on port {port}")
     print(f"[ml-service] Latest model version on disk: {find_latest_version()}")
     app.run(host="0.0.0.0", port=port)

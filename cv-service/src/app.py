@@ -120,7 +120,7 @@ def file_too_large(e):
 
 
 if __name__ == "__main__":
-    port = int(os.environ.get("CV_SERVICE_PORT", 8002))
+    port = int(os.environ.get("PORT", os.environ.get("CV_SERVICE_PORT", 8002)))
 
     print(
         f"[cv-service] Starting on port {port} (YOLO11n)"

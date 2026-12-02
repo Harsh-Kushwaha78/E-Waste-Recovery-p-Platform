@@ -23,18 +23,55 @@ const adminRoutes = require("./routes/admin");
 const addressesRoutes = require("./routes/addresses");
 const ordersRoutes = require("./routes/orders");
 
+function buildCorsOriginHandler(rawCorsOrigin) {
+  if (!rawCorsOrigin || !rawCorsOrigin.trim()) {
+    return "*";
+  }
+
+  const allowed = rawCorsOrigin
+    .split(",")
+    .map((o) => o.trim().replace(/\/+$/, ""))
+    .filter(Boolean);
+
+  if (allowed.length === 0 || allowed.includes("*")) {
+    return "*";
+  }
+
+  return function checkOrigin(origin, callback) {
+    // Allow non-browser clients (curl, server health checks, mobile apps) without an Origin header.
+    if (!origin) return callback(null, true);
+
+    const normalized = origin.replace(/\/+$/, "");
+    const matched = allowed.some((pattern) => {
+      if (pattern.includes("*")) {
+        const regex = new RegExp(
+          "^" + pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*") + "$"
+        );
+        return regex.test(normalized);
+      }
+      return pattern === normalized;
+    });
+
+    if (matched) {
+      return callback(null, true);
+    }
+    const err = new Error(`CORS policy blocked origin: ${origin}`);
+    err.status = 403;
+    return callback(err);
+  };
+}
+
 function createApp() {
   const app = express();
+  app.set("trust proxy", 1);
 
   // --- Core middleware ---
-  // CORS origin is configurable via CORS_ORIGIN (comma-separated list).
+  // CORS origin is configurable via CORS_ORIGIN (comma-separated list,
+  // supports exact origins or wildcard patterns like https://*.vercel.app).
   // Defaults to permissive (*) only when unset, which is fine for local
   // dev but should always be set explicitly in production - see
   // docs/deployment.md.
-  const corsOrigins = process.env.CORS_ORIGIN
-    ? process.env.CORS_ORIGIN.split(",").map((o) => o.trim())
-    : "*";
-  app.use(cors({ origin: corsOrigins }));
+  app.use(cors({ origin: buildCorsOriginHandler(process.env.CORS_ORIGIN) }));
 
   app.use(express.json({ limit: "2mb" }));
 
@@ -91,4 +128,4 @@ function createApp() {
   return app;
 }
 
-module.exports = { createApp };
+module.exports = { createApp, buildCorsOriginHandler };

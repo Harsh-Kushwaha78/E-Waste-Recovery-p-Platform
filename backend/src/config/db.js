@@ -39,12 +39,23 @@ async function connectDB() {
     mongoose.set("bufferCommands", false);
 
     await mongoose.connect(uri, {
-      serverSelectionTimeoutMS: 5000, // fail fast instead of hanging
+      serverSelectionTimeoutMS: 10000, // accommodate Atlas TLS/SRV handshake while failing fast
     });
 
     state.isConnected = true;
     state.lastError = null;
     console.log("[db] MongoDB connected successfully.");
+
+    mongoose.connection.on("connected", () => {
+      state.isConnected = true;
+      state.lastError = null;
+    });
+
+    mongoose.connection.on("reconnected", () => {
+      state.isConnected = true;
+      state.lastError = null;
+      console.log("[db] MongoDB reconnected.");
+    });
 
     mongoose.connection.on("disconnected", () => {
       state.isConnected = false;

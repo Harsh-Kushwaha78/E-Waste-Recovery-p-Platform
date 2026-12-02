@@ -1,107 +1,85 @@
-# Deployment (Phase 17)
+# Production Deployment Guide (Vercel + Render + MongoDB Atlas)
 
-## Honesty note before anything else
+This document describes how to deploy the E-Waste Recovery Platform publicly without rebuilding or changing application behavior.
 
-**Docker itself is not installed in the sandbox this project was built
-in**, so `docker compose up` has not been run or verified end-to-end.
-The `docker-compose.yml` and all four `Dockerfile`s were written
-carefully and the compose file's YAML syntax was validated, but you
-should run `docker compose up --build` yourself and treat this as
-untested until you do. If something doesn't build, it's most likely a
-small path/dependency issue, not a fundamental design problem - the
-same code already runs correctly via `npm run dev` / `python app.py`
-(verified extensively throughout this project).
+---
 
-## Environment variables (production)
+## 1. Hosting Architecture & Resource Fit
 
-| Variable | Where | Required | Notes |
+| Component | Recommended Host | Plan | Notes |
 |---|---|---|---|
-| `MONGODB_URI` | backend | Yes | Point at a real MongoDB (Atlas or self-hosted), not `localhost` |
-| `JWT_SECRET` | backend | Yes | Long random string, keep secret |
-| `CORS_ORIGIN` | backend | Recommended | Comma-separated list of allowed frontend origins. Defaults to `*` (permissive) if unset - set this explicitly in production |
-| `ML_SERVICE_URL` | backend | Yes | Internal URL to ml-service, e.g. `http://ml-service:8001` in Docker |
-| `CV_SERVICE_URL` | backend | Yes | Same pattern for cv-service |
-| `GENAI_API_KEY` | backend | Optional | Chatbot disabled without it, rest of app unaffected |
-| `GENAI_MODEL` | backend | Optional | Defaults to `claude-3-5-haiku-20241022` |
-| `VITE_API_BASE_URL` | frontend (build-time) | Yes | Vite bakes this in at build time, not runtime - see note below |
+| **Frontend** (`frontend/`) | **Vercel** | Free (Hobby) | Static Vite build with `frontend/vercel.json` SPA rewrites |
+| **Backend API** (`backend/`) | **Render Web Service** | Free (512 MB RAM) | Express + Mongoose REST API; stateless memory uploads (`multer.memoryStorage()`) |
+| **Database** | **MongoDB Atlas** | M0 Free Tier | Dedicated database user with `readWrite` permissions on the app DB |
+| **ML Service** (`ml-service/`) | **Render Web Service** | Free (512 MB RAM) | Python 3.11 + scikit-learn Random Forest (~12 MB model, fits in 512 MB RAM). **Trained on synthetic demo data (`isDemoData: true`)** |
+| **CV Service** (`cv-service/`) | *Optional / Paid Host* | >= 2 GB RAM needed | PyTorch + Ultralytics YOLO11n requires ~700 MB–1.2 GB RAM & >2 GB image size; exceeds Render 512 MB free limit. Leaving `CV_SERVICE_URL` unset returns an honest `503` while manual entry works normally. |
 
-### Important: frontend env vars are build-time, not runtime
+---
 
-Unlike the backend, the frontend is a static build - `VITE_API_BASE_URL`
-gets compiled into the JS bundle when you run `npm run build` (or the
-Docker build). Changing it later means rebuilding, not just restarting.
-In `docker-compose.yml` this is passed as a build `arg` for exactly
-this reason.
+## 2. Exact Environment Variables Checklist
 
-## Option A: Docker Compose (all services together)
+Confirmed directly from the application source code (`backend/src/**`, `frontend/src/lib/api.js`, `ml-service/src/app.py`, `cv-service/src/app.py`).
 
-```bash
-export JWT_SECRET="$(openssl rand -hex 32)"
-export CORS_ORIGIN="https://your-frontend-domain.com"
-export VITE_API_BASE_URL="https://your-backend-domain.com"
-# export GENAI_API_KEY="sk-..."   # optional
+### A. Backend (Render Web Service — Root Directory: `backend`)
 
-docker compose up --build
-```
+| Variable | Required | Value / Notes |
+|---|---|---|
+| `NODE_ENV` | **Yes** | `production` |
+| `MONGODB_URI` | **Yes** | MongoDB Atlas SRV connection string (`mongodb+srv://<db_user>:<password>@<cluster>.mongodb.net/ewaste?retryWrites=true&w=majority`) |
+| `JWT_SECRET` | **Yes** | Long random secret (e.g. `openssl rand -hex 32` or Render `Generate Value`) |
+| `CORS_ORIGIN` | **Yes** | Deployed Vercel URL (e.g. `https://your-app.vercel.app`), comma-separated if multiple origins. Supports wildcard preview patterns like `https://your-app-*.vercel.app`. Never leave unset (`*`) in production. |
+| `ML_SERVICE_URL` | Optional | Live Render URL of `ewaste-ml-service` (e.g. `https://ewaste-ml-service.onrender.com`). Leave unset if ML service is not deployed. |
+| `CV_SERVICE_URL` | Optional | Live URL of `cv-service` if hosted on >= 2 GB RAM. Leave unset otherwise. |
+| `GENAI_API_KEY` | Optional | Anthropic API key (`sk-ant-...`) from console.anthropic.com. Never expose in any `VITE_*` variable. |
+| `GENAI_MODEL` | Optional | Defaults to `claude-3-5-haiku-20241022` |
+| `SERVICEABLE_PINCODES` | Optional | Comma-separated 6-digit Indian PIN codes for doorstep pickup (defaults to metro test zones in `backend/src/config/serviceablePincodes.js` if unset) |
+| `PORT` | Auto | Provided automatically by Render |
 
-This starts MongoDB, backend, frontend (nginx-served static build),
-ml-service, and cv-service together, wired via the internal Docker
-network (services reach each other by service name, e.g.
-`http://ml-service:8001`).
+### B. Frontend (Vercel — Root Directory: `frontend`)
 
-**Note:** ml-service's Dockerfile copies whatever is currently in
-`ml-service/models/` and `ml-service/data/` into the image. Run
-`generate_demo_dataset.py` and `train.py` at least once locally before
-building (see `ml-service/README.md`) so there's a model to serve -
-otherwise the container starts but `/predict` will report no trained
-model available (handled gracefully, per the fallback-modes principle,
-but obviously not useful).
+| Variable | Required | Value / Notes |
+|---|---|---|
+| `VITE_API_BASE_URL` | **Yes** | Public Render backend URL (e.g. `https://ewaste-backend.onrender.com`). Baked in at build time; redeploy Vercel whenever changed. |
 
-## Option B: Deploy services separately
+### C. ML Service (Render Web Service — Root Directory: `ml-service`)
 
-Each service is independently deployable:
+| Variable | Required | Value / Notes |
+|---|---|---|
+| `PYTHON_VERSION` | Recommended | `3.11.9` (also pinned in `ml-service/.python-version` for prebuilt NumPy/scikit-learn wheels) |
+| `PORT` | Auto | Provided automatically by Render |
 
-- **backend**: any Node hosting (Render, Railway, a VPS with PM2/systemd,
-  etc). Needs `MONGODB_URI` pointing at a reachable MongoDB.
-- **frontend**: any static host (Vercel, Netlify, S3+CloudFront, or the
-  provided nginx Dockerfile). Just needs `VITE_API_BASE_URL` set at
-  build time.
-- **ml-service / cv-service**: any Python hosting that can run Flask
-  (Render, Railway, a VPS). Both are stateless aside from the trained
-  model file on disk for ml-service.
-- **MongoDB**: MongoDB Atlas free tier is the easiest path if you don't
-  want to self-host.
+---
 
-Point the backend's `ML_SERVICE_URL` / `CV_SERVICE_URL` at wherever
-those land, and the frontend's `VITE_API_BASE_URL` at wherever the
-backend lands.
+## 3. Step-by-Step Deployment Order
 
-## HTTPS
+### Step 1: Configure MongoDB Atlas (M0 Free Tier)
+1. Create a free M0 cluster in MongoDB Atlas.
+2. Under **Database Access**, create a dedicated user with **Read and write to any database** (or scoped to `ewaste`) and a strong generated password.
+3. Under **Network Access**, add Render outbound IP ranges (or `0.0.0.0/0` only if using Render free tier where outbound IPs are dynamic — mitigate via strong DB password + least-privilege DB user + TLS).
+4. Copy the Node.js connection string and append `/ewaste` before `?retryWrites=true&w=majority`.
 
-Not configured directly in this project - terminate TLS at whatever
-reverse proxy or hosting platform you use in front of these services
-(nginx with certbot, Caddy, or your hosting platform's built-in HTTPS).
-None of the Dockerfiles here listen on 443 directly.
+### Step 2: Deploy ML Service (Optional) & Backend on Render
+- **Option 1 (Blueprint):** Connect the GitHub repository in Render **Blueprints**, select branch `feature/pickup-address` (for preview) or `main`, and supply `MONGODB_URI`, `CORS_ORIGIN`, and optional `GENAI_API_KEY`.
+- **Option 2 (Manual Web Services):**
+  1. **ML Service:** Root Directory `ml-service`, Runtime `Python 3`, Build `pip install -r requirements.txt`, Start `gunicorn --chdir src app:app --bind 0.0.0.0:$PORT --workers 1 --timeout 60`. Verify `GET https://<ml-url>/health` returns `"modelLoaded": true`.
+  2. **Backend:** Root Directory `backend`, Runtime `Node`, Build `npm install`, Start `npm start`, Health Check Path `/api/health`. Set `MONGODB_URI`, `JWT_SECRET`, `NODE_ENV=production`, `ML_SERVICE_URL`, and `GENAI_API_KEY`. Verify `GET https://<backend-url>/api/health` returns `"database": { "connected": true }`.
 
-## Logging
+### Step 3: Deploy Frontend on Vercel
+1. Import the GitHub repository in Vercel.
+2. Set **Root Directory** to `frontend`.
+3. Confirm Framework Preset is **Vite**, Build Command `npm run build`, Output Directory `dist`.
+4. Set **Branch** to `feature/pickup-address` for preview deployment first (or enable Vercel Preview Branches).
+5. Add Environment Variable `VITE_API_BASE_URL` pointing to your live Render backend URL (no trailing slash needed).
+6. Deploy, then copy the generated `https://*.vercel.app` domain.
 
-The backend logs every request (method, path, status, duration) to
-stdout - see `backend/src/app.js`. In production, pipe this to whatever
-your host expects (most platforms capture stdout automatically; for a
-bare VPS, redirect to a file or use a process manager like PM2 which
-handles this).
+### Step 4: Lock Down Production CORS & Claim Admin Account
+1. In Render (`ewaste-backend` -> Environment), set `CORS_ORIGIN` to your exact Vercel URL(s) (e.g., `https://your-app.vercel.app`) and trigger a manual redeploy/restart.
+2. Register the very first account on the live site immediately — per `authController.js`, the first registered user automatically becomes `admin`.
 
-## Production checklist
+---
 
-- [ ] Real `MONGODB_URI` set (not localhost)
-- [ ] Strong random `JWT_SECRET` set
-- [ ] `CORS_ORIGIN` set to your actual frontend domain(s), not left as `*`
-- [ ] `VITE_API_BASE_URL` set to your actual backend domain at build time
-- [ ] ml-service has a trained model in `models/` before deploying
-- [ ] HTTPS terminated somewhere in front of all public-facing services
-- [ ] `.env` files are NOT committed (already gitignored) and NOT baked
-      into any Docker image (only `.env.example` should ever be)
-- [ ] First user registration happens in a controlled way, since that
-      account becomes admin automatically - don't leave registration
-      open to the public before you've claimed the admin account
-      yourself
+## 4. Production Limitations to Keep in Mind
+- **Render Free Tier Cold Starts:** Services sleep after 15 minutes of inactivity and take ~30–50 seconds on the first request.
+- **MongoDB Atlas Network Allowlist:** Render free-tier web services share dynamic egress IPs; if IP-restricted Atlas fails to connect, `0.0.0.0/0` is required on Atlas free tier (enforced with TLS and per-user DB credentials).
+- **No Persistent Disk Required:** CSV and image uploads use `multer.memoryStorage()`, so stateless Render containers work cleanly without external S3/blob buckets.
+- **ML Valuation Notice:** The bundled `price_model_v1.joblib` model was trained on synthetic demo pricing (`isDemoData: true`) and explicitly flags estimates as demo-derived.

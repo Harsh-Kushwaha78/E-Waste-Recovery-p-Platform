@@ -142,7 +142,7 @@ function LandingPage() {
                 Microservice Architecture & Live Health
               </h2>
               <p className="mt-2 text-sm text-slate-400 max-w-xl">
-                Real-time operational status for all components running in the local ecosystem.
+                Real-time operational status for all components running across the platform ecosystem.
               </p>
             </div>
 

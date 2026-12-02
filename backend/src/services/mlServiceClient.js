@@ -1,11 +1,10 @@
 // backend/src/services/mlServiceClient.js
 //
 // Thin HTTP client to the Python ml-service. Every call is wrapped so a
-// down/unreachable ml-service produces a clear, typed error instead of
-// an uncaught exception - per master prompt section 41 (Fallback Modes):
-// the app must never crash because one AI service is unavailable.
+// down/unconfigured ml-service produces a clear, typed error instead of
+// an uncaught exception.
 
-const ML_SERVICE_URL = process.env.ML_SERVICE_URL || "http://localhost:8001";
+const { getMlServiceUrl } = require("../utils/serviceUrls");
 
 class MlServiceUnavailableError extends Error {
   constructor(message) {
@@ -15,17 +14,24 @@ class MlServiceUnavailableError extends Error {
 }
 
 async function getPricePrediction(features) {
+  const mlServiceUrl = getMlServiceUrl();
+  if (!mlServiceUrl) {
+    throw new MlServiceUnavailableError(
+      "ML price-prediction service is not configured in this deployment."
+    );
+  }
+
   let response;
   try {
-    response = await fetch(`${ML_SERVICE_URL}/predict`, {
+    response = await fetch(`${mlServiceUrl}/predict`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(features),
-      signal: AbortSignal.timeout(5000),
+      signal: AbortSignal.timeout(20000),
     });
   } catch (err) {
     throw new MlServiceUnavailableError(
-      `ML service is unreachable at ${ML_SERVICE_URL}. Is it running? (${err.message})`
+      `ML service is unreachable. (${err.message})`
     );
   }
 
